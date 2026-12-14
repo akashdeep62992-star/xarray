@@ -811,6 +811,14 @@ class DataArrayRolling(Rolling["DataArray"]):
                 **kwargs,
             )
 
+        # The rolling sum in `_mean` can't add datetime64 and bottleneck reads NaT as
+        # an integer, so reduce each window with `duck_array_ops.mean` instead, which
+        # supports datetime64 and timedelta64 (like `coarsen(...).mean()`).
+        if rolling_agg_func is Rolling._mean and dtype.kind in "mM":
+            # the mean makes a copy, see the comment on automatic_rechunk above
+            kwargs["sliding_window_view_kwargs"] = {"automatic_rechunk": True}
+            return self.reduce(duck_array_ops.mean, keep_attrs=keep_attrs, **kwargs)
+
         xp = duck_array_ops.get_array_namespace(self.obj.data)
         if (
             OPTIONS["use_numbagg"]

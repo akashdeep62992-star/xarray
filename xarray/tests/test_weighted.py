@@ -421,6 +421,55 @@ def test_weighted_mean_nan(weights, expected, skipna):
     assert_equal(expected, result)
 
 
+@pytest.mark.parametrize("dtype", ("m8[s]", "M8[s]"))
+@pytest.mark.parametrize("skipna", (None, True, False))
+@pytest.mark.parametrize(
+    ("dim", "expected"),
+    (
+        # (10 * 1 + 20 * 2) / 3 and (30 * 1 + 60 * 2 + 90 * 3) / 6
+        ("x", [16, 70]),
+        # (10 * 1 + 20 * 2 + 30 * 1 + 60 * 2 + 90 * 3) / 9
+        (None, 52),
+    ),
+)
+def test_weighted_mean_timelike(
+    dtype: str, skipna: bool | None, dim: str | None, expected: Any, use_dask: bool
+) -> None:
+    # GH12062
+    offset = (
+        np.datetime64("2000-01-01", "s") if dtype == "M8[s]" else np.timedelta64(0, "s")
+    )
+    data = np.array([[10, 20, "NaT"], [30, 60, 90]], dtype="m8[s]") + offset
+    da = DataArray(data, dims=("y", "x"))
+    if use_dask:
+        da = da.chunk(x=2)
+    weights = DataArray([1, 2, 3], dims="x")
+
+    expected_da = DataArray(np.array(expected, dtype="m8[s]") + offset)
+    if dim == "x":
+        expected_da = expected_da.rename({"dim_0": "y"})
+    if skipna is False:
+        expected_da[0 if dim == "x" else ...] = np.array("NaT", dtype=dtype)
+
+    result = da.weighted(weights).mean(dim, skipna=skipna)
+    assert result.dtype == dtype
+    assert_equal(result, expected_da)
+
+    result_ds = da.to_dataset(name="a").weighted(weights).mean(dim, skipna=skipna)
+    assert_equal(result_ds["a"], expected_da.rename("a"))
+
+
+def test_weighted_mean_timelike_weights_dim() -> None:
+    # the weights have a dimension that the data doesn't have (GH12062)
+    da = DataArray(np.array([10, 20], dtype="m8[s]"), dims="x")
+    weights = DataArray([[1.0, 1.0], [1.0, 3.0]], dims=("x", "z"))
+
+    # (10 * 1 + 10 * 1 + 20 * 1 + 20 * 3) / 6
+    expected = DataArray(np.timedelta64(16, "s"))
+    assert_equal(da.weighted(weights).mean(["x", "z"]), expected)
+    assert_equal(da.weighted(weights).mean("z"), da)
+
+
 def test_weighted_mean_bool():
     # https://github.com/pydata/xarray/issues/4074
     da = DataArray([1, 1])
@@ -1069,6 +1118,9 @@ def test_dataset_weighted_non_numeric(operation: str) -> None:
     result = getattr(ds.weighted(weights), operation)(dim="x", **kwargs)
 
     expected = getattr(ds[["a"]].weighted(weights), operation)(dim="x", **kwargs)
+    if operation == "mean":
+        # the mean of datetime64 is meaningful (GH12062)
+        expected["time"] = ds.time[0]
     assert_identical(result, expected)
 
 

@@ -306,11 +306,39 @@ class Weighted[T_Xarray: (DataArray, Dataset)]:
         skipna: bool | None = None,
     ) -> T_DataArray:
         """Reduce a DataArray by a weighted ``mean`` along some dimension(s)."""
+        if da.dtype.kind in "mM":
+            return self._weighted_mean_timelike(da, dim=dim, skipna=skipna)
+
         weighted_sum = self._weighted_sum(da, dim=dim, skipna=skipna)
 
         sum_of_weights = self._sum_of_weights(da, dim=dim)
 
         return weighted_sum / sum_of_weights
+
+    def _weighted_mean_timelike(
+        self,
+        da: T_DataArray,
+        dim: Dims = None,
+        skipna: bool | None = None,
+    ) -> T_DataArray:
+        """Weighted ``mean`` of datetime64 or timedelta64 data.
+
+        numpy can't multiply datetimes with the weights, so average the distances
+        to the minimum as floats (NaT becomes NaN) and add them back to the minimum.
+        """
+        # `dim` can contain dimensions of the weights only
+        da_dims = set(da.dims)
+        offset_dims = utils.parse_dims_as_set(dim, da_dims, check_exists=False)
+        # take the minimum on the int64 ticks: older dask versions can't take it of
+        # datetime64 along several axes. All-NaT slices give a valid datetime here,
+        # but their mean is NaN anyway.
+        ticks = da.astype(np.int64)
+        ticks = ticks.where(da.notnull(), np.iinfo(np.int64).max)
+        offset = ticks.min(dim=list(offset_dims & da_dims)).astype(da.dtype)
+        unit, _ = np.datetime_data(da.dtype)
+        distances = (da - offset) / np.array(1, dtype=f"m8[{unit}]")
+        mean = self._weighted_mean(distances, dim=dim, skipna=skipna)
+        return offset + mean.astype(f"m8[{unit}]")
 
     def _weighted_var(
         self,
@@ -643,10 +671,12 @@ class DatasetWeighted(Weighted["Dataset"]):
         dataset = self.obj
         # Counting valid weights works for nonnumeric variables too.
         if func != self._sum_of_weights:
+            # the mean of datetime64 is meaningful, unlike e.g. their sum
+            kinds = "biufcmM" if func == self._weighted_mean else "biufcm"
             numeric_vars = [
                 name
                 for name, var in dataset.data_vars.items()
-                if var.dtype.kind in "biufcm"
+                if var.dtype.kind in kinds
             ]
             dataset = dataset[numeric_vars]
         result = self._map(func, dataset, dim, **kwargs)

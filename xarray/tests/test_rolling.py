@@ -700,6 +700,41 @@ class TestDataArrayRolling:
         assert ds_rolling.sum().dropna("x")["a"][-1].item() == 24575501
         assert ds_rolling.mean().dropna("x")["a"][-1].item() == 24575501 / 1001
 
+    @pytest.mark.parametrize("dtype", ("m8[s]", "M8[s]"))
+    @pytest.mark.parametrize("center", (True, False))
+    @pytest.mark.parametrize("min_periods", (None, 1))
+    def test_rolling_mean_timelike(
+        self,
+        dtype: str,
+        center: bool,
+        min_periods: int | None,
+        use_dask: bool,
+        compute_backend: str | None,
+    ) -> None:
+        # GH12062
+        floats = DataArray([10, 20, np.nan, 40, 50, 70], dims="x")
+        offset = (
+            np.datetime64("2000-01-01", "s")
+            if dtype == "M8[s]"
+            else np.timedelta64(0, "s")
+        )
+        da = floats.astype("m8[s]") + offset
+        if use_dask:
+            da = da.chunk(x=4)
+        rolling_obj = da.rolling(x=3, center=center, min_periods=min_periods)
+
+        means = floats.rolling(x=3, center=center, min_periods=min_periods).mean()
+        expected = means.astype("m8[s]") + offset
+
+        actual = rolling_obj.mean()
+        assert actual.dtype == dtype
+        assert_identical(actual, expected)
+
+        actual_ds = da.to_dataset(name="a").rolling(
+            x=3, center=center, min_periods=min_periods
+        )
+        assert_identical(actual_ds.mean()["a"], expected.rename("a"))
+
     @pytest.mark.parametrize("func", ["mean", "sum", "std"])
     def test_rolling_keepdims_warns(self, func) -> None:
         da = DataArray(np.arange(10), dims="x")

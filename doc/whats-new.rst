@@ -175,6 +175,13 @@ Bug Fixes
   ``extract`` and ``extractall``) instead of returning a default
   ``StringDType()`` (:issue:`11785`, :pull:`11978`).
   By `Mohansree Vijayakumar <https://github.com/mohansree14>`_.
+- ``rolling(...).mean()`` and ``weighted(...).mean()`` of ``datetime64`` and
+  ``timedelta64`` data now return ``datetime64`` and ``timedelta64`` results,
+  like :py:meth:`DataArray.mean`, instead of raising. With bottleneck,
+  ``rolling(...).mean()`` of ``timedelta64`` data returned floats and treated
+  ``NaT`` as a large negative number. ``weighted(...).mean()`` of a
+  :py:class:`Dataset` no longer drops ``datetime64`` variables (:issue:`12062`).
+  By `Akashdeep <https://github.com/akashdeep62992-star>`_.
 
 
 Documentation
